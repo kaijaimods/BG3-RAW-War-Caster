@@ -175,6 +175,11 @@ local function BuildInterruptCostFromSpell(useCosts)
     return table.concat(parts, ";")
 end
 
+local function BuildWarlockInterruptCostFromSpell(useCosts)
+    local cost = BuildInterruptCostFromSpell(useCosts)
+    return string.gsub(cost, "[%w_]*SpellSlots?G?r?o?u?p?:(%d+:%d+:%d+)", "WarlockSpellSlot:%1")
+end
+
 local function GetSpellSlotTier(useCosts)
     local slotStr = string.match(useCosts or "", "[%w_]*SpellSlots?G?r?o?u?p?:%d+:%d+:(%d+)")
     return tonumber(slotStr) or 0
@@ -341,23 +346,30 @@ local function GetSpellRollString(spellStat)
     return ""
 end
 
-local function GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr)
+local function GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr, isWarlockSlot)
     local shortKey = ABILITY_SHORT[abilityStatName]
-    if shortKey == nil then
+    local prefix = isWarlockSlot and "KJ_WC_WL_Spell" or "KJ_WC_Spell"
+    local newSpellName = (shortKey ~= nil)
+        and string.format("%s_%s_%s", prefix, shortKey, spellName)
+        or string.format("%s_%s", prefix, spellName)
+
+    if shortKey == nil and not isWarlockSlot then
         return spellName
     end
 
-    local newSpellName = string.format("KJ_WC_Spell_%s_%s", shortKey, spellName)
     local newSpell = Ext.Stats.Get(newSpellName) or Ext.Stats.Create(newSpellName, "SpellData", spellName)
     if newSpell == nil then
         return spellName
     end
 
-    -- Preserve lineage back to the original spell for other mods
     if (newSpell.RootSpellID or "") == "" then
         local baseStat = Ext.Stats.Get(spellName)
         newSpell.RootSpellID = (baseStat ~= nil and (baseStat.RootSpellID or "") ~= "") and baseStat.RootSpellID or spellName
     end
+
+	if isWarlockSlot and (newSpell.UseCosts or "") ~= "" then
+		newSpell.UseCosts = string.gsub(newSpell.UseCosts, "[%w_]*SpellSlots?G?r?o?u?p?:(%d+:%d+:%d+)", "WarlockSpellSlot:%1")
+	end
 
     if rollStr ~= "" and string.find(rollStr, "SourceSpellDC%(%)") then
         local updatedRoll = string.gsub(rollStr, "SourceSpellDC%(%)", "SourceSpellDC(Ability." .. abilityStatName .. ")")
@@ -368,18 +380,20 @@ local function GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr)
     return newSpellName
 end
 
-local function CreateWarCasterInterruptVariant(intName, baseTemplate, pmInt, spellName, spellStat, isPM, abilityStatName, rollStr)
+local function CreateWarCasterInterruptVariant(intName, baseTemplate, pmInt, spellName, spellStat, isPM, abilityStatName, rollStr, isWarlockSlot)
     local newInt = Ext.Stats.Get(intName) or Ext.Stats.Create(intName, "InterruptData", baseTemplate.Name)
     if newInt == nil then
         return false
     end
 
-    local targetSpell = GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr)
+    local targetSpell = GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr, isWarlockSlot)
 
     newInt.DisplayName = spellStat.DisplayName
     newInt.Description = spellStat.Description
     newInt.Icon = spellStat.Icon
-    newInt.Cost = BuildInterruptCostFromSpell(spellStat.UseCosts)
+    newInt.Cost = isWarlockSlot
+        and BuildWarlockInterruptCostFromSpell(spellStat.UseCosts)
+        or BuildInterruptCostFromSpell(spellStat.UseCosts)
 
     if isPM and pmInt ~= nil then
         newInt.InterruptContext = MergeInterruptContexts(baseTemplate.InterruptContext, pmInt.InterruptContext)
@@ -424,32 +438,39 @@ local function GenerateWarCasterReactions()
 
             local variants = needsAbility and CASTING_ABILITIES or { { key = "DEF", statName = "Default" } }
 
-            for _, ab in ipairs(variants) do
-                local stdName = (ab.key == "DEF")
-                    and ("KJ_WC_Interrupt_" .. spellName)
-                    or string.format("KJ_WC_%s_Interrupt_%s", ab.key, spellName)
+            local slotModes = (slotTier > 0) and { false, true } or { false }
 
-                if CreateWarCasterInterruptVariant(stdName, baseTemplate, nil, spellName, spellStat, false, ab.statName, rollStr) then
-                    table.insert(SpellToWCInterrupt[spellName], {
-                        interrupt = stdName,
-                        level = slotTier,
-                        isPM = false,
-                        ability = ab.statName,
-                    })
-                end
+            for _, isWL in ipairs(slotModes) do
+                local wlTag = isWL and "WL_" or ""
+                for _, ab in ipairs(variants) do
+                    local stdName = (ab.key == "DEF")
+                        and string.format("KJ_WC_%sInterrupt_%s", wlTag, spellName)
+                        or string.format("KJ_WC_%s%s_Interrupt_%s", wlTag, ab.key, spellName)
 
-                if pmInt ~= nil then
-                    local pmName = (ab.key == "DEF")
-                        and ("KJ_WC_PM_Interrupt_" .. spellName)
-                        or string.format("KJ_WC_%s_PM_Interrupt_%s", ab.key, spellName)
-
-                    if CreateWarCasterInterruptVariant(pmName, baseTemplate, pmInt, spellName, spellStat, true, ab.statName, rollStr) then
+                    if CreateWarCasterInterruptVariant(stdName, baseTemplate, nil, spellName, spellStat, false, ab.statName, rollStr, isWL) then
                         table.insert(SpellToWCInterrupt[spellName], {
-                            interrupt = pmName,
+                            interrupt = stdName,
                             level = slotTier,
-                            isPM = true,
+                            isPM = false,
+                            isWarlock = isWL,
                             ability = ab.statName,
                         })
+                    end
+
+                    if pmInt ~= nil then
+                        local pmName = (ab.key == "DEF")
+                            and string.format("KJ_WC_%sPM_Interrupt_%s", wlTag, spellName)
+                            or string.format("KJ_WC_%s%s_PM_Interrupt_%s", wlTag, ab.key, spellName)
+
+                        if CreateWarCasterInterruptVariant(pmName, baseTemplate, pmInt, spellName, spellStat, true, ab.statName, rollStr, isWL) then
+                            table.insert(SpellToWCInterrupt[spellName], {
+                                interrupt = pmName,
+                                level = slotTier,
+                                isPM = true,
+                                isWarlock = isWL,
+                                ability = ab.statName,
+                            })
+                        end
                     end
                 end
             end
@@ -826,9 +847,14 @@ if Ext.IsServer() then
             local wcList = SpellToWCInterrupt[spellName]
             if wcList ~= nil then
                 for _, info in ipairs(wcList) do
-                    local tierAllowed = (info.level == 0)
-						or (maxStandardTier ~= 0 and math.floor(maxStandardTier / info.level) ~= 0)
-						or (warlockSlotLevels[info.level] == true)
+                    local tierAllowed = false
+                    if info.level == 0 then
+                        tierAllowed = true
+                    elseif info.isWarlock then
+                        tierAllowed = (warlockSlotLevels[info.level] == true)
+                    else
+                        tierAllowed = (maxStandardTier ~= 0 and math.floor(maxStandardTier / info.level) ~= 0)
+                    end
                     local featAllowed = (hasPM and info.isPM) or ((not hasPM) and (not info.isPM))
                     local abilityAllowed = (info.ability == "Default") or (info.ability == targetAb)
                     if tierAllowed and featAllowed and abilityAllowed and not seenInts[info.interrupt] then

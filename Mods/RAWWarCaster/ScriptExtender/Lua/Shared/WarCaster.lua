@@ -353,6 +353,12 @@ local function GetOrCreateAbilitySpell(spellName, abilityStatName, rollStr)
         return spellName
     end
 
+    -- Preserve lineage back to the original spell for other mods
+    if (newSpell.RootSpellID or "") == "" then
+        local baseStat = Ext.Stats.Get(spellName)
+        newSpell.RootSpellID = (baseStat ~= nil and (baseStat.RootSpellID or "") ~= "") and baseStat.RootSpellID or spellName
+    end
+
     if rollStr ~= "" and string.find(rollStr, "SourceSpellDC%(%)") then
         local updatedRoll = string.gsub(rollStr, "SourceSpellDC%(%)", "SourceSpellDC(Ability." .. abilityStatName .. ")")
         newSpell:SetRawAttribute("SpellRoll", updatedRoll)

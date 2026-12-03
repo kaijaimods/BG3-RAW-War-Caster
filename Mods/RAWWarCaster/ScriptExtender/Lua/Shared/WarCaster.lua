@@ -505,13 +505,27 @@ if Ext.IsServer() then
         return guid
     end
 
-    local function GetMaxAvailableSpellTier(uuid)
-        local lvl = uuid ~= nil and Osi.GetLevel(uuid) or 1
-        if lvl == 0 then
-            return 1
+    local SPELL_SLOT_RESOURCE_UUIDS = {
+        "d136c5d9-0ff0-43da-acce-a74a07f8d6bf", -- Standard SpellSlotsGroup
+        "e9127b70-22b7-42a1-b172-d02f828f260a", -- Warlock Pact Magic Slots
+    }
+
+    local function GetMaxAvailableSpellTier(entity)
+        local maxTier = 0
+        local resources = entity ~= nil and entity.ActionResources ~= nil and entity.ActionResources.Resources or nil
+        if resources ~= nil then
+            for _, resUuid in ipairs(SPELL_SLOT_RESOURCE_UUIDS) do
+                local slotList = resources[resUuid]
+                if slotList ~= nil then
+                    for _, entry in ipairs(slotList) do
+                        if (entry.MaxAmount or 0) > 0 and (entry.Level or 0) > maxTier then
+                            maxTier = entry.Level
+                        end
+                    end
+                end
+            end
         end
-        local maxTier = math.ceil(lvl / 2)
-        return math.floor(maxTier / 7) ~= 0 and 6 or maxTier
+        return math.min(maxTier > 0 and maxTier or 1, 6)
     end
 
     local function RemoveAllCharPassives(uuid)
@@ -770,7 +784,7 @@ if Ext.IsServer() then
         end
 
         local spellToBest, fallbackAb = GetBestSpellAbilityForCharacter(entity, uuid)
-        local maxTier = GetMaxAvailableSpellTier(uuid)
+        local maxTier = GetMaxAvailableSpellTier(entity)
         local hasPM = (Osi.HasPassive(uuid, "PolearmMaster_AttackOfOpportunity") == 1)
             or (Osi.HasPassive(uuid, "PolearmMaster") == 1)
         local boostsList = {}

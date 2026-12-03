@@ -505,27 +505,35 @@ if Ext.IsServer() then
         return guid
     end
 
-    local SPELL_SLOT_RESOURCE_UUIDS = {
-        "d136c5d9-0ff0-43da-acce-a74a07f8d6bf", -- Standard SpellSlotsGroup
-        "e9127b70-22b7-42a1-b172-d02f828f260a", -- Warlock Pact Magic Slots
-    }
+    local STANDARD_SLOT_RESOURCE_UUID = "d136c5d9-0ff0-43da-acce-a74a07f8d6bf"
+    local WARLOCK_SLOT_RESOURCE_UUID  = "e9127b70-22b7-42a1-b172-d02f828f260a"
 
-    local function GetMaxAvailableSpellTier(entity)
-        local maxTier = 0
+    local function GetAvailableSpellSlotProfile(entity)
+        local maxStandardTier = 0
+        local warlockSlotLevels = {}
         local resources = entity ~= nil and entity.ActionResources ~= nil and entity.ActionResources.Resources or nil
+
         if resources ~= nil then
-            for _, resUuid in ipairs(SPELL_SLOT_RESOURCE_UUIDS) do
-                local slotList = resources[resUuid]
-                if slotList ~= nil then
-                    for _, entry in ipairs(slotList) do
-                        if (entry.MaxAmount or 0) > 0 and (entry.Level or 0) > maxTier then
-                            maxTier = entry.Level
-                        end
+            local stdList = resources[STANDARD_SLOT_RESOURCE_UUID]
+            if stdList ~= nil then
+                for _, entry in ipairs(stdList) do
+                    if (entry.MaxAmount or 0) > 0 and (entry.Level or 0) > maxStandardTier then
+                        maxStandardTier = entry.Level
+                    end
+                end
+            end
+
+            local wlList = resources[WARLOCK_SLOT_RESOURCE_UUID]
+            if wlList ~= nil then
+                for _, entry in ipairs(wlList) do
+                    if (entry.MaxAmount or 0) > 0 and (entry.Level or 0) > 0 then
+                        warlockSlotLevels[entry.Level] = true
                     end
                 end
             end
         end
-        return maxTier > 0 and maxTier or 1
+
+        return maxStandardTier, warlockSlotLevels
     end
 
     local function RemoveAllCharPassives(uuid)
@@ -784,7 +792,7 @@ if Ext.IsServer() then
         end
 
         local spellToBest, fallbackAb = GetBestSpellAbilityForCharacter(entity, uuid)
-        local maxTier = GetMaxAvailableSpellTier(entity)
+        local maxStandardTier, warlockSlotLevels = GetAvailableSpellSlotProfile(entity)
         local hasPM = (Osi.HasPassive(uuid, "PolearmMaster_AttackOfOpportunity") == 1)
             or (Osi.HasPassive(uuid, "PolearmMaster") == 1)
         local boostsList = {}
@@ -818,7 +826,9 @@ if Ext.IsServer() then
             local wcList = SpellToWCInterrupt[spellName]
             if wcList ~= nil then
                 for _, info in ipairs(wcList) do
-                    local tierAllowed = (info.level == 0) or (maxTier ~= 0 and math.floor(maxTier / info.level) ~= 0)
+                    local tierAllowed = (info.level == 0)
+						or (maxStandardTier ~= 0 and math.floor(maxStandardTier / info.level) ~= 0)
+						or (warlockSlotLevels[info.level] == true)
                     local featAllowed = (hasPM and info.isPM) or ((not hasPM) and (not info.isPM))
                     local abilityAllowed = (info.ability == "Default") or (info.ability == targetAb)
                     if tierAllowed and featAllowed and abilityAllowed and not seenInts[info.interrupt] then

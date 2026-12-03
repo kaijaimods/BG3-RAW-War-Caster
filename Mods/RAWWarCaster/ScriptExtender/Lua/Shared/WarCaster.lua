@@ -525,7 +525,7 @@ if Ext.IsServer() then
                 end
             end
         end
-        return math.min(maxTier > 0 and maxTier or 1, 6)
+        return maxTier > 0 and maxTier or 1
     end
 
     local function RemoveAllCharPassives(uuid)

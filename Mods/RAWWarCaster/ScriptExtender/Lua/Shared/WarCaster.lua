@@ -1019,6 +1019,45 @@ if Ext.IsServer() then
 
         Ext.Entity.OnChange("SpellBookPrepares", OnSpellBookChanged)
         Ext.Entity.OnChange("SpellBook", OnSpellBookChanged)
+		
+		local LastSlotCapacitySignature = {}
+
+        local function ComputeSlotCapacitySignature(entity)
+            local parts = {}
+            local resources = entity ~= nil and entity.ActionResources ~= nil and entity.ActionResources.Resources or nil
+            if resources ~= nil then
+                for _, resUuid in ipairs({ STANDARD_SLOT_RESOURCE_UUID, WARLOCK_SLOT_RESOURCE_UUID }) do
+                    local slotList = resources[resUuid]
+                    if slotList ~= nil then
+                        for _, entry in ipairs(slotList) do
+                            local maxAmt = tonumber(entry.MaxAmount) or 0
+                            if maxAmt > 0 then
+                                table.insert(parts, string.format("%s:%d:%d", resUuid, tonumber(entry.Level) or 0, maxAmt))
+                            end
+                        end
+                    end
+                end
+            end
+            table.sort(parts)
+            return table.concat(parts, ";")
+        end
+
+        Ext.Entity.OnChange("ActionResources", function(entity)
+            if entity ~= nil and entity.Uuid ~= nil and entity.Uuid.EntityUuid ~= nil then
+                local uuid = NormalizeUuid(entity.Uuid.EntityUuid)
+                if uuid ~= nil then
+                    if Osi.HasPassive(uuid, WAR_CASTER_PASSIVE) == 1 then
+                        local sig = ComputeSlotCapacitySignature(entity)
+                        if sig ~= LastSlotCapacitySignature[uuid] then
+                            LastSlotCapacitySignature[uuid] = sig
+                            DelayedRebuild(uuid)
+                        end
+                    else
+                        LastSlotCapacitySignature[uuid] = nil
+                    end
+                end
+            end
+        end)
 
         Ext.Osiris.RegisterListener("LeveledUp", 1, "after", function(character)
             DelayedRebuild(character)
